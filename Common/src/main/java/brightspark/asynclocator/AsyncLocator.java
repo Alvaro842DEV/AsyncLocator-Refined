@@ -1,5 +1,6 @@
 package brightspark.asynclocator;
 
+import brightspark.asynclocator.logic.PendingMaps;
 import brightspark.asynclocator.platform.Services;
 import com.mojang.datafixers.util.Pair;
 import java.text.NumberFormat;
@@ -60,6 +61,7 @@ public class AsyncLocator {
         synchronized (AsyncLocator.class) {
             shutdownExecutorService();
             EXECUTOR_STOPPED = false;
+            PendingMaps.reset();
 
             ALConstants.logInfo("Starting locating executor service with virtual threads (Java 21+)");
 
@@ -95,6 +97,7 @@ public class AsyncLocator {
             LOCATING_EXECUTOR_SERVICE = null;
             LOCATE_TASK_LIMITER = null;
             EXECUTOR_STOPPED = true;
+            PendingMaps.reset();
             pendingLocates = List.copyOf(PENDING_LOCATES.values());
             PENDING_LOCATES.clear();
         }

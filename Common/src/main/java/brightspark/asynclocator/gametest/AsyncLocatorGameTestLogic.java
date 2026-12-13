@@ -4,7 +4,6 @@ import brightspark.asynclocator.AsyncLocator;
 import brightspark.asynclocator.LocateChunkLoader;
 import brightspark.asynclocator.logic.CommonLogic;
 import brightspark.asynclocator.logic.EnderEyeItemLogic;
-import brightspark.asynclocator.logic.ExplorationMapFunctionLogic;
 import brightspark.asynclocator.logic.EyeOfEnderData;
 import brightspark.asynclocator.logic.MapPreview;
 import brightspark.asynclocator.logic.MerchantLogic;
@@ -569,21 +568,43 @@ public final class AsyncLocatorGameTestLogic {
 
     public static void pendingMapNameWriteIsDeferred(GameTestHelper helper) {
         ItemStack pendingMap = CommonLogic.createManagedMap();
-        Component resolvedName = Component.literal("Resolved Async Locator Map");
+        Component itemName = Component.literal("Resolved Async Locator Map");
+        Component customName = Component.literal("Resolved Async Locator Tooltip");
         LootContext context = new LootContext.Builder(
                         new LootParams.Builder(helper.getLevel()).create(LootContextParamSets.EMPTY))
                 .create(Optional.empty());
-        LootItemFunction setName = SetNameFunction.setName(resolvedName, SetNameFunction.Target.ITEM_NAME)
+        LootItemFunction setItemName = SetNameFunction.setName(itemName, SetNameFunction.Target.ITEM_NAME)
+                .build();
+        LootItemFunction setCustomName = SetNameFunction.setName(customName, SetNameFunction.Target.CUSTOM_NAME)
                 .build();
 
-        setName.apply(pendingMap, context);
+        setItemName.apply(pendingMap, context);
+        setCustomName.apply(pendingMap, context);
 
         helper.assertFalse(
-                resolvedName.equals(pendingMap.get(DataComponents.ITEM_NAME)),
+                itemName.equals(pendingMap.get(DataComponents.ITEM_NAME)),
                 Component.literal("Pending map name was written before locate completion"));
         helper.assertTrue(
-                resolvedName.equals(ExplorationMapFunctionLogic.getCachedName(pendingMap)),
-                Component.literal("Resolved pending map name was not cached"));
+                CommonLogic.isEmptyPendingMap(pendingMap),
+                Component.literal("Expected the map to still be pending after set_name"));
+        helper.assertTrue(
+                pendingMap.get(DataComponents.CUSTOM_NAME) == null,
+                Component.literal("Pending map custom name was written before locate completion"));
+
+        CommonLogic.finalizeMap(
+                pendingMap,
+                helper.getLevel(),
+                helper.absolutePos(new BlockPos(1, 1, 1)),
+                2,
+                MapDecorationTypes.RED_X,
+                null);
+
+        helper.assertTrue(
+                itemName.equals(pendingMap.get(DataComponents.ITEM_NAME)),
+                Component.literal("Stored item name was not applied by finalization"));
+        helper.assertTrue(
+                customName.equals(pendingMap.get(DataComponents.CUSTOM_NAME)),
+                Component.literal("Stored custom name was not applied by finalization"));
         helper.succeed();
     }
 

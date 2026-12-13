@@ -5,7 +5,6 @@ import brightspark.asynclocator.AsyncLocator;
 import brightspark.asynclocator.mixins.MerchantOfferAccess;
 import brightspark.asynclocator.platform.Services;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -24,10 +23,10 @@ import net.minecraft.world.item.trading.ItemCost;
 import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.saveddata.maps.MapDecorationType;
+import net.minecraft.world.level.storage.loot.functions.SetNameFunction;
 import org.jetbrains.annotations.Nullable;
 
 public class MerchantLogic {
-    private static final long MAP_LOCATE_TIMEOUT_MINUTES = 10L;
     private static final int MAP_SCALE = 2;
 
     private MerchantLogic() {}
@@ -60,7 +59,6 @@ public class MerchantLogic {
             ServerLevel level,
             AbstractVillager merchant,
             ItemStack mapStack,
-            @Nullable String displayNameKey,
             Holder<MapDecorationType> destinationTypeHolder,
             @Nullable LocatedMap located) {
         if (!AsyncLocator.isLevelActive(level)
@@ -77,11 +75,7 @@ public class MerchantLogic {
         } else {
             BlockPos pos = located.pos();
             ALConstants.logInfo("Location found at {} - updating treasure map in merchant offer", pos);
-            Component nameComponent = (displayNameKey == null || displayNameKey.isEmpty())
-                    ? null
-                    : Component.translatable(displayNameKey);
-            CommonLogic.finalizeMap(
-                    mapStack, level, pos, MAP_SCALE, destinationTypeHolder, nameComponent, located.preview());
+            CommonLogic.finalizeMap(mapStack, level, pos, MAP_SCALE, destinationTypeHolder, null, located.preview());
         }
 
         sendOffersToTradingPlayer(merchant);
@@ -114,18 +108,24 @@ public class MerchantLogic {
             int villagerXp,
             TagKey<Structure> destination) {
         return updateMapAsyncInternal(
-                pTrader, emeraldCost, maxUses, villagerXp, (level, merchant, mapStack) -> AsyncLocator.locate(
-                                level, destination, merchant.blockPosition(), 100, true)
-                        .withTimeout(MAP_LOCATE_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-                        .thenApplyOffThread(pos -> LocatedMap.prepare(level, pos, MAP_SCALE))
-                        .handleOnServerThread((located, throwable) -> {
-                            if (throwable != null) {
-                                ALConstants.logError(throwable, "Merchant map locate failed: invalidating offer");
-                                located = null;
-                            }
-                            handleLocationFound(
-                                    level, merchant, mapStack, displayNameKey, destinationTypeHolder, located);
-                        }));
+                pTrader,
+                emeraldCost,
+                displayNameKey,
+                destinationTypeHolder,
+                maxUses,
+                villagerXp,
+                (level, merchant, mapStack) -> {
+                    new MapSearch(
+                                    level.dimension(),
+                                    merchant.blockPosition(),
+                                    destination,
+                                    100,
+                                    true,
+                                    MAP_SCALE,
+                                    destinationTypeHolder)
+                            .writeTo(mapStack);
+                    return AsyncLocator.locate(level, destination, merchant.blockPosition(), 100, true);
+                });
     }
 
     public static MerchantOffer updateMapAsync(
@@ -137,29 +137,44 @@ public class MerchantLogic {
             int villagerXp,
             HolderSet<Structure> structureSet) {
         return updateMapAsyncInternal(
-                pTrader, emeraldCost, maxUses, villagerXp, (level, merchant, mapStack) -> AsyncLocator.locate(
+                pTrader,
+                emeraldCost,
+                displayNameKey,
+                destinationTypeHolder,
+                maxUses,
+                villagerXp,
+                (level, merchant, mapStack) -> AsyncLocator.locate(
                                 level, structureSet, merchant.blockPosition(), 100, true)
-                        .withTimeout(MAP_LOCATE_TIMEOUT_MINUTES, TimeUnit.MINUTES)
-                        .thenApplyOffThread(
-                                pair -> LocatedMap.prepare(level, pair == null ? null : pair.getFirst(), MAP_SCALE))
-                        .handleOnServerThread((located, throwable) -> {
-                            if (throwable != null) {
-                                ALConstants.logError(throwable, "Merchant map locate failed: invalidating offer");
-                                located = null;
-                            }
-                            handleLocationFound(
-                                    level, merchant, mapStack, displayNameKey, destinationTypeHolder, located);
-                        }));
+                        .thenApplyOffThread(pair -> pair == null ? null : pair.getFirst()));
     }
 
     private static MerchantOffer updateMapAsyncInternal(
-            Entity trader, int emeraldCost, int maxUses, int villagerXp, MapUpdateTask task) {
+            Entity trader,
+            int emeraldCost,
+            String displayNameKey,
+            Holder<MapDecorationType> destinationTypeHolder,
+            int maxUses,
+            int villagerXp,
+            MapUpdateTask task) {
         if (trader instanceof AbstractVillager merchant && trader.level() instanceof ServerLevel serverLevel) {
             // Keep the pending result unpersisted until the locate succeeds
-            ItemStack mapStack = CommonLogic.createMerchantMap(serverLevel);
+            ItemStack mapStack = CommonLogic.createMerchantMap();
+            if (displayNameKey != null && !displayNameKey.isEmpty()) {
+                CommonLogic.storePendingName(
+                        mapStack,
+                        SetNameFunction.Target.ITEM_NAME,
+                        Component.translatable(displayNameKey),
+                        serverLevel.registryAccess());
+            }
             ALConstants.logDebug("Created pending merchant map offer");
 
-            task.apply(serverLevel, merchant, mapStack);
+            PendingMaps.track(
+                    serverLevel,
+                    CommonLogic.getTrackingUUID(mapStack),
+                    MAP_SCALE,
+                    destinationTypeHolder,
+                    task.apply(serverLevel, merchant, mapStack),
+                    located -> handleLocationFound(serverLevel, merchant, mapStack, destinationTypeHolder, located));
 
             // Create the offer immediately. Finalization assigns the real map id on success
             ItemCost emeraldItemCost = new ItemCost(Items.EMERALD, emeraldCost);
@@ -174,6 +189,6 @@ public class MerchantLogic {
     }
 
     public interface MapUpdateTask {
-        void apply(ServerLevel level, AbstractVillager merchant, ItemStack mapStack);
+        AsyncLocator.LocateTask<BlockPos> apply(ServerLevel level, AbstractVillager merchant, ItemStack mapStack);
     }
 }

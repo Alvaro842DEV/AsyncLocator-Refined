@@ -56,8 +56,8 @@ class CommonLogicPendingMapTest {
     }
 
     @Test
-    void merchantMapStartsPendingWithoutPersistentIdentity() {
-        ItemStack offer = CommonLogic.createMerchantMap(null);
+    void merchantMapStartsPendingWithoutMapId() {
+        ItemStack offer = CommonLogic.createMerchantMap();
         assertTrue(CommonLogic.isEmptyPendingMap(offer));
         assertEquals(Items.FILLED_MAP, offer.getItem());
         assertNull(offer.get(DataComponents.MAP_ID));

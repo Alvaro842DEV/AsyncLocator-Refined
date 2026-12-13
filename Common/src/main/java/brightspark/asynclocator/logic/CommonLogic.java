@@ -2,16 +2,24 @@ package brightspark.asynclocator.logic;
 
 import brightspark.asynclocator.ALConstants;
 import brightspark.asynclocator.platform.Services;
+import com.mojang.serialization.DynamicOps;
 import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -28,12 +36,16 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.saveddata.maps.MapDecorationType;
 import net.minecraft.world.level.saveddata.maps.MapId;
 import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
+import net.minecraft.world.level.storage.loot.functions.SetNameFunction;
 import org.jetbrains.annotations.Nullable;
 
 public class CommonLogic {
     private static final String MAP_HOVER_NAME_KEY = "menu.working";
+    private static final Component WORKING_PLACEHOLDER = Component.translatable(MAP_HOVER_NAME_KEY);
     private static final String PENDING_MARKER = "asynclocator.pending";
     private static final String UUID_TRACKER = PENDING_MARKER + ".uuid";
+    public static final String SEARCH_SETTINGS_KEY = "asynclocator.search";
+    private static final String PENDING_NAMES_KEY = "asynclocator.name";
     private static final String LOOTR_INVENTORY_CLASS = "noobanidus.mods.lootr.common.data.LootrInventory";
     private static final String LOOTR_DEFAULT_LOOT_FILLER_CLASS =
             "noobanidus.mods.lootr.common.api.data.DefaultLootFiller";
@@ -45,7 +57,45 @@ public class CommonLogic {
     public record LootrTarget(
             UUID ownerId, @Nullable UUID sourceId, @Nullable String sourceKey, Container inventory) {}
 
-    private static void upsertAsyncLocatorTag(ItemStack stack, java.util.function.UnaryOperator<CompoundTag> edit) {
+
+    public static @Nullable CompoundTag getAsyncLocatorTag(ItemStack stack) {
+        CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
+        return customData != null ? customData.copyTag() : null;
+    }
+
+    public static void updateAsyncLocatorTag(ItemStack stack, UnaryOperator<CompoundTag> edit) {
+        upsertAsyncLocatorTag(stack, edit);
+    }
+
+    // A copy holding only this mod's keys, for restoring after a component patch rewrites custom_data
+    public static @Nullable CompoundTag copyAsyncLocatorKeys(ItemStack stack) {
+        CompoundTag tag = getAsyncLocatorTag(stack);
+        if (tag == null) return null;
+        CompoundTag ours = new CompoundTag();
+        for (String key : List.of(PENDING_MARKER, UUID_TRACKER, SEARCH_SETTINGS_KEY, PENDING_NAMES_KEY)) {
+            Tag value = tag.get(key);
+            if (value != null) ours.put(key, value);
+        }
+        return ours.isEmpty() ? null : ours;
+    }
+
+    public static void restoreAsyncLocatorKeys(ItemStack stack, CompoundTag saved) {
+        updateAsyncLocatorTag(stack, tag -> {
+            for (String key : saved.keySet()) {
+                tag.put(key, saved.get(key));
+            }
+            return tag;
+        });
+    }
+
+    // Puts the "Working..." placeholder back while a loot function rewrites name components.
+    // the real name is saved by storePendingName and applied in finalizeMap
+    public static void restorePlaceholderName(ItemStack stack) {
+        stack.set(DataComponents.ITEM_NAME, WORKING_PLACEHOLDER);
+        stack.remove(DataComponents.CUSTOM_NAME);
+    }
+
+    private static void upsertAsyncLocatorTag(ItemStack stack, UnaryOperator<CompoundTag> edit) {
         CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
         CompoundTag tag = (customData != null) ? customData.copyTag() : new CompoundTag();
 
@@ -70,6 +120,8 @@ public class CommonLogic {
         upsertAsyncLocatorTag(stack, tag -> {
             tag.remove(PENDING_MARKER);
             tag.remove(UUID_TRACKER);
+            tag.remove(SEARCH_SETTINGS_KEY);
+            tag.remove(PENDING_NAMES_KEY);
             return tag;
         });
     }
@@ -77,23 +129,23 @@ public class CommonLogic {
     // Creates an empty "Filled Map", marks it as locating, and gives it a temporary name
     public static ItemStack createEmptyMap() {
         ItemStack stack = new ItemStack(Items.FILLED_MAP);
-        stack.set(DataComponents.ITEM_NAME, Component.translatable(MAP_HOVER_NAME_KEY));
+        stack.set(DataComponents.ITEM_NAME, WORKING_PLACEHOLDER);
         markPending(stack, null);
         return stack;
     }
 
     public static ItemStack createManagedMap() {
         ItemStack stack = new ItemStack(Items.FILLED_MAP);
-        stack.set(DataComponents.ITEM_NAME, Component.translatable(MAP_HOVER_NAME_KEY));
+        stack.set(DataComponents.ITEM_NAME, WORKING_PLACEHOLDER);
         markPending(stack, UUID.randomUUID());
         return stack;
     }
 
     // Only assign a map ID after a successful locate to avoid dead/unused map files
-    public static ItemStack createMerchantMap(ServerLevel level) {
+    public static ItemStack createMerchantMap() {
         ItemStack stack = new ItemStack(Items.FILLED_MAP);
-        stack.set(DataComponents.ITEM_NAME, Component.translatable(MAP_HOVER_NAME_KEY));
-        markPending(stack, null);
+        stack.set(DataComponents.ITEM_NAME, WORKING_PLACEHOLDER);
+        markPending(stack, UUID.randomUUID());
         return stack;
     }
 
@@ -126,6 +178,45 @@ public class CommonLogic {
         clearPendingMarkers(mapStack);
     }
 
+    /**
+     * Defers a loot function's name onto the pending map. It is applied by finalizeMap once the
+     * locate finishes, so copies made in between resolve to the same name.
+     */
+    public static void storePendingName(
+            ItemStack stack, SetNameFunction.Target target, Component name, HolderLookup.Provider registries) {
+        ComponentSerialization.CODEC
+                .encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), name)
+                .result()
+                .ifPresentOrElse(
+                        encoded -> upsertAsyncLocatorTag(stack, tag -> {
+                            CompoundTag names =
+                                    tag.getCompound(PENDING_NAMES_KEY).orElseGet(CompoundTag::new);
+                            names.put(target.getSerializedName(), encoded);
+                            tag.put(PENDING_NAMES_KEY, names);
+                            return tag;
+                        }),
+                        () -> ALConstants.logWarn("Failed to encode pending map name '{}'", name.getString()));
+    }
+
+    private static boolean applyStoredNames(ItemStack stack, HolderLookup.Provider registries) {
+        CompoundTag tag = getAsyncLocatorTag(stack);
+        CompoundTag names = tag != null ? tag.getCompound(PENDING_NAMES_KEY).orElse(null) : null;
+        if (names == null) return false;
+        boolean applied = false;
+        DynamicOps<Tag> ops = registries.createSerializationContext(NbtOps.INSTANCE);
+        for (SetNameFunction.Target target : SetNameFunction.Target.values()) {
+            Tag encoded = names.get(target.getSerializedName());
+            if (encoded == null) continue;
+            Optional<Component> name =
+                    ComponentSerialization.CODEC.parse(ops, encoded).result();
+            if (name.isPresent()) {
+                stack.set(target.component(), name.get());
+                applied = true;
+            }
+        }
+        return applied;
+    }
+
     // Same as below, without an off-thread preview
     public static void finalizeMap(
             ItemStack mapStack,
@@ -149,28 +240,41 @@ public class CommonLogic {
             Holder<MapDecorationType> destinationType,
             @Nullable Component displayName,
             @Nullable MapPreview preview) {
+        UUID trackingId = getTrackingUUID(mapStack);
         MapId existingId = mapStack.get(DataComponents.MAP_ID);
-        MapId mapId = existingId != null ? existingId : level.getFreeMapId();
+        MapId sharedId = existingId == null && trackingId != null ? PendingMaps.finishedMapId(trackingId, level) : null;
+        if (sharedId != null) {
+            mapStack.set(DataComponents.MAP_ID, sharedId);
+        } else {
+            MapId mapId = existingId != null ? existingId : level.getFreeMapId();
 
-        MapItemSavedData mapData =
-                MapItemSavedData.createFresh(pos.getX(), pos.getZ(), (byte) scale, true, true, level.dimension());
-        level.setMapData(mapId, mapData);
-        if (existingId == null) {
-            mapStack.set(DataComponents.MAP_ID, mapId);
-        }
+            MapItemSavedData mapData =
+                    MapItemSavedData.createFresh(pos.getX(), pos.getZ(), (byte) scale, true, true, level.dimension());
+            level.setMapData(mapId, mapData);
+            if (existingId == null) {
+                mapStack.set(DataComponents.MAP_ID, mapId);
+            }
 
-        if (preview == null || !preview.applyTo(mapData)) {
-            MapItem.renderBiomePreviewMap(level, mapStack);
+            if (preview == null || !preview.applyTo(mapData)) {
+                MapItem.renderBiomePreviewMap(level, mapStack);
+            }
+            if (trackingId != null) {
+                PendingMaps.recordMapId(trackingId, mapId);
+            }
         }
         MapItemSavedData.addTargetDecoration(mapStack, pos, "+", destinationType);
 
-        if (displayName != null) {
+        /*
+         * Names stored by loot functions win so we don't wipe titles set by other mods or loot.
+         * The "Working..." placeholder never survives finalization
+         */
+        boolean named = applyStoredNames(mapStack, level.registryAccess());
+        if (!named && displayName != null) {
             mapStack.set(DataComponents.ITEM_NAME, displayName);
         }
-        /**
-         * If no displayName was provided, we keep whatever name the map already has
-         * so we don't wipe titles set by other mods or loot
-         */
+        if (WORKING_PLACEHOLDER.equals(mapStack.get(DataComponents.ITEM_NAME))) {
+            mapStack.remove(DataComponents.ITEM_NAME);
+        }
         clearPendingState(mapStack);
     }
 

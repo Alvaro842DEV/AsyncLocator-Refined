@@ -2,7 +2,6 @@ package brightspark.asynclocator.mixins;
 
 import brightspark.asynclocator.ALConstants;
 import brightspark.asynclocator.logic.CommonLogic;
-import brightspark.asynclocator.logic.ExplorationMapFunctionLogic;
 import brightspark.asynclocator.platform.Services;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -23,11 +22,15 @@ public abstract class SetNameFunctionMixin {
     @Final
     private Optional<LootContext.EntityTarget> resolutionContext;
 
+    @Shadow
+    @Final
+    private SetNameFunction.Target target;
+
     @WrapOperation(
             method =
                     "run(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/level/storage/loot/LootContext;)Lnet/minecraft/world/item/ItemStack;",
             at = @At(value = "INVOKE", target = "Ljava/util/Optional;ifPresent(Ljava/util/function/Consumer;)V"))
-    private void asyncLocator$cacheResolvedNameForPendingMap(
+    private void asyncLocator$storeResolvedNameForPendingMap(
             Optional<Component> name,
             Consumer<Component> setter,
             Operation<Void> original,
@@ -38,8 +41,9 @@ public abstract class SetNameFunctionMixin {
                 Component resolvedName = SetNameFunction.createResolver(context, resolutionContext.orElse(null))
                         .apply(component);
                 ALConstants.logDebug(
-                        "SetNameFunctionMixin: Caching resolved name '{}' for pending map.", resolvedName.getString());
-                ExplorationMapFunctionLogic.cacheName(stack, resolvedName);
+                        "SetNameFunctionMixin: Storing resolved name '{}' for pending map.", resolvedName.getString());
+                CommonLogic.storePendingName(
+                        stack, target, resolvedName, context.getLevel().registryAccess());
             });
             return;
         }
