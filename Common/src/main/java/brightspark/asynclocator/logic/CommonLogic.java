@@ -57,7 +57,6 @@ public class CommonLogic {
     public record LootrTarget(
             UUID ownerId, @Nullable UUID sourceId, @Nullable String sourceKey, Container inventory) {}
 
-
     public static @Nullable CompoundTag getAsyncLocatorTag(ItemStack stack) {
         CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
         return customData != null ? customData.copyTag() : null;
