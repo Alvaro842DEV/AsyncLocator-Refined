@@ -6,12 +6,15 @@ import brightspark.asynclocator.logic.CommonLogic;
 import brightspark.asynclocator.logic.EnderEyeItemLogic;
 import brightspark.asynclocator.logic.EyeOfEnderData;
 import brightspark.asynclocator.logic.MapPreview;
+import brightspark.asynclocator.logic.MapSearch;
 import brightspark.asynclocator.logic.MerchantLogic;
+import brightspark.asynclocator.logic.PendingMaps;
 import brightspark.asynclocator.platform.Services;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -25,8 +28,10 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.InteractionHand;
@@ -41,6 +46,8 @@ import net.minecraft.world.item.EnderEyeItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.MapItem;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.trading.ItemCost;
 import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
@@ -57,11 +64,13 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.saveddata.maps.MapDecorationTypes;
+import net.minecraft.world.level.saveddata.maps.MapId;
 import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
+import net.minecraft.world.level.storage.loot.functions.SetComponentsFunction;
 import net.minecraft.world.level.storage.loot.functions.SetNameFunction;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.phys.Vec3;
@@ -547,6 +556,139 @@ public final class AsyncLocatorGameTestLogic {
                 Component.literal("Expected the pending map offer to be invalidated and out of stock")));
     }
 
+    public static void copiedPendingMapsShareTheFinishedMapId(GameTestHelper helper) {
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        ItemStack original = CommonLogic.createManagedMap();
+        ItemStack copyA = original.copy();
+        ItemStack copyB = original.copy();
+        player.getInventory().setItem(0, copyA);
+        player.getInventory().setItem(1, copyB);
+        UUID id = CommonLogic.getTrackingUUID(original);
+        PendingMaps.recordFound(
+                id, helper.getLevel(), helper.absolutePos(new BlockPos(1, 1, 1)), 2, MapDecorationTypes.RED_X, null);
+
+        PendingMaps.observe(player);
+
+        helper.assertFalse(
+                CommonLogic.isEmptyPendingMap(copyA) || CommonLogic.isEmptyPendingMap(copyB),
+                Component.literal("Expected both copies to be finished"));
+        MapId mapIdA = copyA.get(DataComponents.MAP_ID);
+        MapId mapIdB = copyB.get(DataComponents.MAP_ID);
+        helper.assertTrue(
+                mapIdA != null && mapIdA.equals(mapIdB),
+                Component.literal("Expected both copies to share the finished map id"));
+        helper.succeed();
+    }
+
+    public static void copiedPendingMapBecomesPlainMapWhenSearchFailed(GameTestHelper helper) {
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        ItemStack original = CommonLogic.createManagedMap();
+        ItemStack copy = original.copy();
+        player.getInventory().setItem(0, copy);
+        UUID id = CommonLogic.getTrackingUUID(original);
+        PendingMaps.recordFailed(id);
+
+        PendingMaps.observe(player);
+
+        ItemStack slotStack = player.getInventory().getItem(0);
+        helper.assertTrue(
+                slotStack.is(Items.MAP) && !CommonLogic.isEmptyPendingMap(slotStack),
+                Component.literal("Expected the failed pending map copy to become a plain map"));
+        helper.succeed();
+    }
+
+    public static void pendingMerchantOfferIsFinishedWhileTrading(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
+        Villager villager = helper.spawn(EntityType.VILLAGER, new BlockPos(1, 2, 1));
+        ItemStack mapStack = CommonLogic.createMerchantMap();
+        UUID id = CommonLogic.getTrackingUUID(mapStack);
+        MerchantOffer offer = new MerchantOffer(
+                new ItemCost(Items.EMERALD, 13), Optional.of(new ItemCost(Items.COMPASS)), mapStack, 12, 5, 0.2F);
+        villager.getOffers().add(offer);
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        villager.setTradingPlayer(player);
+        villager.openTradingScreen(player, Component.literal("t"), 1);
+        PendingMaps.recordFound(
+                id, helper.getLevel(), helper.absolutePos(new BlockPos(1, 1, 1)), 2, MapDecorationTypes.RED_X, null);
+
+        PendingMaps.observe(player);
+
+        helper.assertFalse(
+                CommonLogic.isEmptyPendingMap(offer.getResult()),
+                Component.literal("Expected the pending offer result to be finished while trading"));
+        helper.assertTrue(
+                offer.getResult().get(DataComponents.MAP_ID) != null,
+                Component.literal("Expected the finished offer result to have a map id"));
+        helper.succeed();
+    }
+
+    public static void orphanedPendingMapRelaunchesSearch(GameTestHelper helper) {
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        ItemStack pendingMap = CommonLogic.createManagedMap();
+        new MapSearch(
+                        helper.getLevel().dimension(),
+                        helper.absolutePos(new BlockPos(1, 1, 1)),
+                        StructureTags.ON_TREASURE_MAPS,
+                        50,
+                        false,
+                        2,
+                        MapDecorationTypes.RED_X)
+                .writeTo(pendingMap);
+        player.getInventory().setItem(0, pendingMap);
+
+        helper.succeedWhen(() -> {
+            PendingMaps.observe(player);
+            ItemStack slotStack = player.getInventory().getItem(0);
+            helper.assertTrue(
+                    slotStack.is(Items.MAP) && !CommonLogic.isEmptyPendingMap(slotStack),
+                    Component.literal("Expected the relaunched search to invalidate into a plain map"));
+        });
+    }
+
+    public static void pendingMapWithoutSearchSettingsBecomesPlainMap(GameTestHelper helper) {
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        player.getInventory().setItem(0, CommonLogic.createManagedMap());
+        player.getInventory().setItem(1, CommonLogic.createEmptyMap());
+
+        PendingMaps.observe(player);
+
+        helper.assertTrue(
+                player.getInventory().getItem(0).is(Items.MAP),
+                Component.literal("Expected an untracked pending map to become a plain map"));
+        helper.assertTrue(
+                player.getInventory().getItem(1).is(Items.MAP),
+                Component.literal("Expected a legacy pending map to become a plain map"));
+        helper.succeed();
+    }
+
+    public static void orphanedMerchantMapIsResolved(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
+        Villager villager = helper.spawn(EntityType.VILLAGER, new BlockPos(1, 2, 1));
+        ItemStack mapStack = CommonLogic.createMerchantMap();
+        new MapSearch(
+                        helper.getLevel().dimension(),
+                        villager.blockPosition(),
+                        StructureTags.ON_TREASURE_MAPS,
+                        100,
+                        true,
+                        2,
+                        MapDecorationTypes.RED_X)
+                .writeTo(mapStack);
+        MerchantOffer offer = new MerchantOffer(
+                new ItemCost(Items.EMERALD, 13), Optional.of(new ItemCost(Items.COMPASS)), mapStack, 12, 5, 0.2F);
+        villager.getOffers().add(offer);
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        villager.setTradingPlayer(player);
+        villager.openTradingScreen(player, Component.literal("t"), 1);
+
+        helper.succeedWhen(() -> {
+            PendingMaps.observe(player);
+            helper.assertTrue(
+                    !CommonLogic.isEmptyPendingMap(offer.getResult()) && offer.isOutOfStock(),
+                    Component.literal("Expected the orphaned offer to be invalidated and out of stock"));
+        });
+    }
+
     public static void eyeOfEnderRefundsWhenNothingFound(GameTestHelper helper) {
         for (int x = 0; x <= 2; x++) {
             for (int z = 0; z <= 2; z++) {
@@ -605,6 +747,47 @@ public final class AsyncLocatorGameTestLogic {
         helper.assertTrue(
                 customName.equals(pendingMap.get(DataComponents.CUSTOM_NAME)),
                 Component.literal("Stored custom name was not applied by finalization"));
+        helper.succeed();
+    }
+
+    public static void pendingMapNamedBySetComponentsShowsWorking(GameTestHelper helper) {
+        ItemStack pendingMap = CommonLogic.createManagedMap();
+        UUID id = CommonLogic.getTrackingUUID(pendingMap);
+        LootContext context = new LootContext.Builder(
+                        new LootParams.Builder(helper.getLevel()).create(LootContextParamSets.EMPTY))
+                .create(Optional.empty());
+
+        SetComponentsFunction.setComponent(DataComponents.ITEM_NAME, Component.literal("Datapack Map"))
+                .build()
+                .apply(pendingMap, context);
+        CompoundTag custom = new CompoundTag();
+        custom.putInt("foo", 1);
+        SetComponentsFunction.setComponent(DataComponents.CUSTOM_DATA, CustomData.of(custom))
+                .build()
+                .apply(pendingMap, context);
+
+        helper.assertTrue(
+                Component.translatable("menu.working").equals(pendingMap.get(DataComponents.ITEM_NAME)),
+                Component.literal("set_components overwrote the Working... placeholder"));
+        helper.assertTrue(
+                CommonLogic.isEmptyPendingMap(pendingMap),
+                Component.literal("set_components dropped the pending map state"));
+        CompoundTag stored = pendingMap.get(DataComponents.CUSTOM_DATA).copyTag();
+        helper.assertTrue(
+                stored.getInt("foo").orElse(0) == 1, Component.literal("set_components custom data was not applied"));
+
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        player.getInventory().setItem(0, pendingMap);
+        PendingMaps.recordFound(
+                id, helper.getLevel(), helper.absolutePos(new BlockPos(1, 1, 1)), 2, MapDecorationTypes.RED_X, null);
+
+        PendingMaps.observe(player);
+
+        helper.assertTrue(
+                Component.literal("Datapack Map").equals(pendingMap.get(DataComponents.ITEM_NAME)),
+                Component.literal("Stored set_components name was not applied by finalization"));
+        helper.assertFalse(
+                CommonLogic.isEmptyPendingMap(pendingMap), Component.literal("Expected the map to be finished"));
         helper.succeed();
     }
 

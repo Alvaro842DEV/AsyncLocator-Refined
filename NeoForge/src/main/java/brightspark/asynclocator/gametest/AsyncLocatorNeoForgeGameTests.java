@@ -55,11 +55,30 @@ public final class AsyncLocatorNeoForgeGameTests {
                 AsyncLocatorGameTestLogic::locateResultIsPreparedOffServerThread);
         tests.put("exploration_map_invalidates", AsyncLocatorGameTestLogic::explorationMapInvalidatesWhenNothingFound);
         tests.put("merchant_map_invalidates", AsyncLocatorGameTestLogic::merchantMapInvalidatesWhenNothingFound);
+        tests.put(
+                "copied_pending_maps_share_the_finished_map_id",
+                AsyncLocatorGameTestLogic::copiedPendingMapsShareTheFinishedMapId);
+        tests.put(
+                "copied_pending_map_becomes_plain_map_when_search_failed",
+                AsyncLocatorGameTestLogic::copiedPendingMapBecomesPlainMapWhenSearchFailed);
+        tests.put(
+                "pending_merchant_offer_is_finished_while_trading",
+                AsyncLocatorGameTestLogic::pendingMerchantOfferIsFinishedWhileTrading);
+        tests.put(
+                "orphaned_pending_map_relaunches_search",
+                AsyncLocatorGameTestLogic::orphanedPendingMapRelaunchesSearch);
+        tests.put(
+                "pending_map_without_search_settings_becomes_plain_map",
+                AsyncLocatorGameTestLogic::pendingMapWithoutSearchSettingsBecomesPlainMap);
+        tests.put("orphaned_merchant_map_is_resolved", AsyncLocatorGameTestLogic::orphanedMerchantMapIsResolved);
         tests.put("eye_of_ender_refunds", AsyncLocatorGameTestLogic::eyeOfEnderRefundsWhenNothingFound);
         tests.put(
                 "eye_of_ender_success_signals_to_block_position",
                 AsyncLocatorGameTestLogic::eyeOfEnderSuccessfulResultSignalsToBlockPosition);
         tests.put("pending_map_name_write_is_deferred", AsyncLocatorGameTestLogic::pendingMapNameWriteIsDeferred);
+        tests.put(
+                "pending_map_named_by_set_components_shows_working",
+                AsyncLocatorGameTestLogic::pendingMapNamedBySetComponentsShowsWorking);
         tests.put("pending_map_cannot_be_picked_up", AsyncLocatorGameTestLogic::pendingMapCannotBePickedUp);
         tests.put("locate_commands_complete_async", AsyncLocatorGameTestLogic::locateCommandsCompleteAsynchronously);
         tests.put("finalize_map_produces_usable_map", AsyncLocatorGameTestLogic::finalizeMapProducesUsableMap);

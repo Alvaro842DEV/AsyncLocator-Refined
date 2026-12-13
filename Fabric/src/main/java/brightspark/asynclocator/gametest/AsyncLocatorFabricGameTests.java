@@ -76,6 +76,36 @@ public final class AsyncLocatorFabricGameTests {
     }
 
     @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void copiedPendingMapsShareTheFinishedMapId(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.copiedPendingMapsShareTheFinishedMapId(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void copiedPendingMapBecomesPlainMapWhenSearchFailed(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.copiedPendingMapBecomesPlainMapWhenSearchFailed(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void pendingMerchantOfferIsFinishedWhileTrading(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.pendingMerchantOfferIsFinishedWhileTrading(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void orphanedPendingMapRelaunchesSearch(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.orphanedPendingMapRelaunchesSearch(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void pendingMapWithoutSearchSettingsBecomesPlainMap(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.pendingMapWithoutSearchSettingsBecomesPlainMap(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void orphanedMerchantMapIsResolved(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.orphanedMerchantMapIsResolved(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
     public void eyeOfEnderRefundsWhenNothingFound(GameTestHelper helper) {
         AsyncLocatorGameTestLogic.eyeOfEnderRefundsWhenNothingFound(helper);
     }
@@ -83,6 +113,11 @@ public final class AsyncLocatorFabricGameTests {
     @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
     public void eyeOfEnderSuccessfulResultSignalsToBlockPosition(GameTestHelper helper) {
         AsyncLocatorGameTestLogic.eyeOfEnderSuccessfulResultSignalsToBlockPosition(helper);
+    }
+
+    @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
+    public void pendingMapNamedBySetComponentsShowsWorking(GameTestHelper helper) {
+        AsyncLocatorGameTestLogic.pendingMapNamedBySetComponentsShowsWorking(helper);
     }
 
     @GameTest(structure = EMPTY_STRUCTURE, maxTicks = MAX_TICKS)
