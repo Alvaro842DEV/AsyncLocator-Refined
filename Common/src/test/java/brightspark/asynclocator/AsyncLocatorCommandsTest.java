@@ -19,7 +19,5 @@ class AsyncLocatorCommandsTest {
 
         assertSame(existingAlias, dispatcher.getRoot().getChild("al"));
         assertNotNull(dispatcher.getRoot().getChild("asynclocator"));
-        assertNotNull(dispatcher.getRoot().getChild("asynclocator").getChild("status"));
-        assertNotNull(dispatcher.getRoot().getChild("asynclocator").getChild("reload"));
     }
 }

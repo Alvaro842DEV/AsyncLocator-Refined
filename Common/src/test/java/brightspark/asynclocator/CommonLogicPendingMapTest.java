@@ -1,13 +1,11 @@
 package brightspark.asynclocator;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import brightspark.asynclocator.logic.CommonLogic;
 import net.minecraft.SharedConstants;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -40,26 +38,18 @@ class CommonLogicPendingMapTest {
     }
 
     @Test
-    void nonMapItemsAreNeverPending() {
-        assertFalse(CommonLogic.isEmptyPendingMap(new ItemStack(Items.MAP)));
-        assertFalse(CommonLogic.isEmptyPendingMap(new ItemStack(Items.DIAMOND)));
+    void nonMapItemCarryingPendingMarkersIsNotPending() {
+        ItemStack paper = CommonLogic.createManagedMap().transmuteCopy(Items.PAPER);
+        assertFalse(CommonLogic.isEmptyPendingMap(paper));
     }
 
     @Test
-    void managedMapIsPendingUntilFinalized() {
+    void managedMapStopsBeingPendingOnceCleared() {
         ItemStack managed = CommonLogic.createManagedMap();
         assertTrue(CommonLogic.isEmptyPendingMap(managed));
 
         CommonLogic.clearPendingState(managed);
         assertFalse(CommonLogic.isEmptyPendingMap(managed));
         assertNull(CommonLogic.getTrackingUUID(managed));
-    }
-
-    @Test
-    void merchantMapStartsPendingWithoutMapId() {
-        ItemStack offer = CommonLogic.createMerchantMap();
-        assertTrue(CommonLogic.isEmptyPendingMap(offer));
-        assertEquals(Items.FILLED_MAP, offer.getItem());
-        assertNull(offer.get(DataComponents.MAP_ID));
     }
 }

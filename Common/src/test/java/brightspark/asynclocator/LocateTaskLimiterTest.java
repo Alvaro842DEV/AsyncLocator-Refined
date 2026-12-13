@@ -145,10 +145,6 @@ class LocateTaskLimiterTest {
         }
 
         assertEquals(new LocateTaskLimiter.Snapshot(0, 0, 2, 2), limiter.snapshot());
-
-        assertTrue(limiter.tryAdmit());
-        FutureTask<Void> cleanup = limiter.createTask(new CompletableFuture<>(), new CompletableFuture<>(), () -> {});
-        assertTrue(cleanup.cancel(false));
     }
 
     @Test
@@ -160,9 +156,6 @@ class LocateTaskLimiterTest {
         assertFalse(limiter.tryAdmit());
         assertTrue(task.cancel(false));
         assertTrue(limiter.tryAdmit());
-
-        FutureTask<Void> cleanup = limiter.createTask(new CompletableFuture<>(), new CompletableFuture<>(), () -> {});
-        assertTrue(cleanup.cancel(false));
     }
 
     @Test

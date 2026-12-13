@@ -636,6 +636,11 @@ public final class AsyncLocatorGameTestLogic {
                 .writeTo(pendingMap);
         player.getInventory().setItem(0, pendingMap);
 
+        PendingMaps.observe(player);
+        helper.assertTrue(
+                CommonLogic.isEmptyPendingMap(player.getInventory().getItem(0)),
+                Component.literal("Expected the orphaned map to wait for a relaunched search"));
+
         helper.succeedWhen(() -> {
             PendingMaps.observe(player);
             ItemStack slotStack = player.getInventory().getItem(0);
@@ -680,6 +685,12 @@ public final class AsyncLocatorGameTestLogic {
         ServerPlayer player = helper.makeMockServerPlayerInLevel();
         villager.setTradingPlayer(player);
         villager.openTradingScreen(player, Component.literal("t"), 1);
+
+        // Results are delivered on a later tick, so a relaunched search must still be pending here
+        PendingMaps.observe(player);
+        helper.assertTrue(
+                CommonLogic.isEmptyPendingMap(offer.getResult()) && !offer.isOutOfStock(),
+                Component.literal("Expected the orphaned offer to wait for a relaunched search"));
 
         helper.succeedWhen(() -> {
             PendingMaps.observe(player);
