@@ -9,8 +9,8 @@
   ],
   "contact": {
     "homepage": "https://modrinth.com/mod/async-locator-refined",
-    "sources": "https://github.com/Alvaro842DEV/AsyncLocator-Refined",
-    "issues": "https://github.com/Alvaro842DEV/AsyncLocator-Refined/issues"
+    "sources": "https://github.com/alvaro842/AsyncLocator-Refined",
+    "issues": "https://github.com/alvaro842/AsyncLocator-Refined/issues"
   },
   "custom": {
     "credits": "Thanks to bright_spark, original author of Async Locator!"
